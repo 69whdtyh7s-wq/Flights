@@ -2271,6 +2271,7 @@ function initMap() {
   gLayer.append("g").attr("class","lands-hi");
   // tap a country: its flights (or, in the places layer, its places)
   gLayer.on("click.country", e => {
+    if (cardAtDown) return;   // a card was open: this tap only closes it (see the #map click)
     const el = e.target.closest && e.target.closest("path.land"); if (!el) return;
     const d = d3.select(el).datum(); if (!d || !d.cc) return;
     const open = () => showCountryCard(d.cc === "FK" && !visitedCC.has("FK") ? "AR" : d.cc, e.clientX, e.clientY);
@@ -2457,7 +2458,7 @@ function drawBorders() {
   if (SEL_CC) { const hf = HI_FEATS.filter(f => f.cc === SEL_CC), bf = BASE ? BASE.features.filter(f => f.cc === SEL_CC) : []; const fs = hf.length ? hf : bf; if (fs.length) sel = fs.flatMap(f => f.geometry.coordinates); }
   gLayer.select(".bord-sel").attr("d", sel ? geoPath({ type:"MultiPolygon", coordinates:sel }) : null);
 }
-let SEL_CC = null;
+let SEL_CC = null, cardAtDown = false;
 function selectCountry(cc) { if (SEL_CC === cc) return; SEL_CC = cc || null; drawBorders(); }
 function sizeApts() {
   if (!gApts) return;
@@ -6257,7 +6258,10 @@ function setSheet(st, refocus) {
     if (!phoneMap() || !e.target.closest(".grab,header") || e.target.closest("button")) return;
     setSheet(sheetState === "peek" ? "mid" : sheetState === "mid" ? "full" : "mid", !!(S.open || S.focusIds));
   });
+  // a tap on the map while a country or airport card is open only closes that card; the next tap opens another one
+  document.getElementById("map").addEventListener("pointerdown", e => { if (e.isPrimary !== false) cardAtDown = !!document.getElementById("aptcard"); }, true);
   document.getElementById("map").addEventListener("click", e => {
+    if (cardAtDown) { cardAtDown = false; closeAptCard(); return; }
     if (aptAt(e)) return;                                   // tapped an airport: its card opens instead
     if (!(e.target.closest && e.target.closest("path.land"))) closeAptCard();   // tapped a country: its card was just opened
     if (S.openPlace || S.placeSet) { S.openPlace = null; S.placeSet = null; renderMap(); renderList(); }
