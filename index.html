@@ -1313,6 +1313,9 @@ html.standalone,html.standalone body{overscroll-behavior-y:none}
 :root[data-theme="dark"] .map .bord-v{stroke:color-mix(in srgb,var(--route) 88%,#000000)}
 #mapcard[data-type="satelite"] .map .bord,#mapcard[data-type="noche"] .map .bord{stroke:rgba(255,255,255,.3)}
 #mapcard[data-type="satelite"] .map .bord-v,#mapcard[data-type="noche"] .map .bord-v{stroke:rgba(255,255,255,.7)}
+/* the country whose card is open */
+.map .bord-sel{fill:color-mix(in srgb,var(--accent) 14%,transparent);stroke:var(--accent);stroke-width:2.2px;pointer-events:none;stroke-linejoin:round;stroke-linecap:round}
+#mapcard[data-type="satelite"] .map .bord-sel,#mapcard[data-type="noche"] .map .bord-sel{stroke:#fff;fill:rgba(255,255,255,.12)}
 /* floating flight window (iPad / desktop) */
 .flpop{position:fixed;z-index:18;right:20px;bottom:16px;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);display:flex;flex-direction:column;
   background:color-mix(in srgb,var(--bg) 94%,transparent);-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);
@@ -2278,6 +2281,7 @@ function initMap() {
   });
   gLayer.append("path").attr("class","bord").attr("vector-effect","non-scaling-stroke");
   gLayer.append("path").attr("class","bord-v").attr("vector-effect","non-scaling-stroke");
+  gLayer.append("path").attr("class","bord-sel").attr("vector-effect","non-scaling-stroke");
   gArcs = gLayer.append("g"); gApts = svgSel.append("g").attr("class","aptlayer"); gPlc = svgSel.append("g").attr("class","plclayer");
   zoom = d3.zoom().scaleExtent([1, 80]).translateExtent([[0,0],[W,H]])
     .filter(e => mapView !== "globo" ? ((!e.ctrlKey || e.type === "wheel") && !e.button) : (e.type === "wheel" || (e.touches && e.touches.length > 1)))
@@ -2448,7 +2452,13 @@ function drawBorders() {
   for (const f of HI_FEATS) if (f.cc && visitedCC.has(f.cc)) rings.push(...f.geometry.coordinates);
   if (BASE) for (const f of BASE.features) if (f.cc && visitedCC.has(f.cc) && !covered.has(f.cc)) rings.push(...f.geometry.coordinates);
   gLayer.select(".bord-v").attr("d", rings.length ? geoPath({ type:"MultiPolygon", coordinates:rings }) : null);
+  // the country whose card is open: its whole outline, highlighted
+  let sel = null;
+  if (SEL_CC) { const hf = HI_FEATS.filter(f => f.cc === SEL_CC), bf = BASE ? BASE.features.filter(f => f.cc === SEL_CC) : []; const fs = hf.length ? hf : bf; if (fs.length) sel = fs.flatMap(f => f.geometry.coordinates); }
+  gLayer.select(".bord-sel").attr("d", sel ? geoPath({ type:"MultiPolygon", coordinates:sel }) : null);
 }
+let SEL_CC = null;
+function selectCountry(cc) { if (SEL_CC === cc) return; SEL_CC = cc || null; drawBorders(); }
 function sizeApts() {
   if (!gApts) return;
   // keep dots and codes the same size on screen at any zoom
@@ -5787,7 +5797,7 @@ function aptAt(e) {
   showAptCard(best.iata, e.clientX, e.clientY);
   return true;
 }
-function closeAptCard() { const el = document.getElementById("aptcard"); if (el) el.remove(); }
+function closeAptCard() { const el = document.getElementById("aptcard"); if (el) el.remove(); if (SEL_CC) selectCountry(null); }
 function showAptCard(iata, x, y) {
   const fl = all().filter(f => f.from?.iata === iata || f.to?.iata === iata);
   const a = (fl[0] && (fl[0].from?.iata === iata ? fl[0].from : fl[0].to)) || knownApt(iata); if (!a) return;
@@ -5855,6 +5865,7 @@ function showCountryCard(cc, x, y) {
     ${nb.length ? `<div class="ac-row"><span>Limita con</span><b>${nb.length <= 4 ? esc(nb.map(country).join(", ")) : `${nb.length} países`}${nbV ? ` <small>· ${nbV} ${nbV === 1 ? "visitado" : "visitados"}</small>` : ""}</b></div>` : ""}
     ${lyr ? (pls.length ? `<button class="btn primary" type="button" data-ctryopen="${esc(cc)}">Ver sus lugares</button>` : "") : (n ? `<button class="btn primary" type="button" data-ctryopen="${esc(cc)}">Ver sus vuelos</button>` : "")}`;
   document.body.appendChild(el);
+  selectCountry(cc);
   const w = el.offsetWidth, h = el.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
   if (phoneMap()) { el.style.left = Math.round((vw - w) / 2) + "px"; el.style.top = (safeTop() + 60) + "px"; }
   else { let lx = x + 14, ty = y - 20; if (lx + w > vw - 10) lx = x - w - 14; lx = Math.max(10, Math.min(vw - w - 10, lx)); ty = Math.max(10, Math.min(vh - h - 10, ty)); el.style.left = lx + "px"; el.style.top = ty + "px"; }
