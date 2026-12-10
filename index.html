@@ -4527,32 +4527,41 @@ const PLACE_RANK = { city:0, town:1, village:2, hamlet:3, suburb:4, locality:4, 
 async function geoSearch(v) {
   plcCtl?.abort(); const my = plcCtl = new AbortController();
   const done = geo => { if (my !== plcCtl || ($("#pl-q")?.value || "").trim() !== v) return; plcGeo[norm(v)] = geo; showPlaceSugg(v, geo); };
-  try {
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(v)}&limit=10`, { signal:my.signal });
-    if (!r.ok) throw 0;
-    const j = await r.json();
-    const geo = (j.features || []).map(f => {
-      const p = f.properties || {}, c = (f.geometry || {}).coordinates || [], cc = (p.countrycode || "").toUpperCase();
-      const region = p.state || p.county || "";
-      const kind = p.osm_key === "place" ? (PLACE_RANK[p.osm_value] ?? 5) : 5;
-      return { name:p.name || "", sub:latinSub([region && region !== p.name ? region : "", country(cc) || p.country || ""].filter(Boolean).join(", "), cc), cc, lat:+c[1], lon:+c[0], kind };
-    }).filter(p => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon))
-      .sort((a, b) => a.kind - b.kind)                                   // towns and villages before streets or shops with the same name
-      .filter((p, i, a) => a.findIndex(q => norm(q.name) === norm(p.name) && q.cc === p.cc && Math.abs(q.lat - p.lat) < .2) === i)
-      .slice(0, 6);
-    return done(geo);
-  } catch (e) { if (e && e.name === "AbortError") return; }
-  try {
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=es&q=${encodeURIComponent(v)}`, { signal:my.signal });
-    if (!r.ok) return;
-    const j = await r.json();
-    done((Array.isArray(j) ? j : []).map(x => {
-      const a = x.address || {}, cc = (a.country_code || "").toUpperCase();
-      const name = x.name || a.city || a.town || a.village || (x.display_name || "").split(",")[0];
-      const region = a.state || a.region || a.province || a.county || "";
-      return { name, sub:latinSub([region && region !== name ? region : "", country(cc) || a.country || ""].filter(Boolean).join(", "), cc), cc, lat:+x.lat, lon:+x.lon };
-    }).filter(p => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon)));
-  } catch {}
+  const latin = t => !!t && !NON_LATIN.test(t);
+  const getJ = async u => { const r = await fetch(u, { signal:my.signal }); if (!r.ok) throw 0; return r.json(); };
+  // Photon answers with the local name (京都市); ask for the English names too and use them when the local one is not in Western script
+  const [def, en] = await Promise.allSettled([
+    getJ(`https://photon.komoot.io/api/?q=${encodeURIComponent(v)}&limit=10`),
+    getJ(`https://photon.komoot.io/api/?q=${encodeURIComponent(v)}&limit=10&lang=en`)]);
+  if (my.signal.aborted) return;
+  const fid = p => (p.osm_type || "") + (p.osm_id || "");
+  const enBy = new Map(en.status === "fulfilled" ? (en.value.features || []).map(f => [fid(f.properties || {}), f.properties || {}]) : []);
+  const src = def.status === "fulfilled" ? def.value : en.status === "fulfilled" ? en.value : null;
+  let geo = (src && src.features || []).map(f => {
+    const p = f.properties || {}, e = enBy.get(fid(p)) || {}, c = (f.geometry || {}).coordinates || [], cc = (p.countrycode || "").toUpperCase();
+    const name = latin(p.name) ? p.name : (latin(e.name) ? e.name : p.name || "");
+    const r0 = p.state || p.county || "", r1 = e.state || e.county || "", region = latin(r0) ? r0 : latin(r1) ? r1 : "";
+    const kind = p.osm_key === "place" ? (PLACE_RANK[p.osm_value] ?? 5) : 5;
+    return { name, sub:latinSub([region && region !== name ? region : "", country(cc) || ""].filter(Boolean).join(", "), cc), cc, lat:+c[1], lon:+c[0], kind };
+  }).filter(p => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon))
+    .sort((a, b) => a.kind - b.kind)                                   // towns and villages before streets or shops with the same name
+    .filter((p, i, a) => a.findIndex(q => norm(q.name) === norm(p.name) && q.cc === p.cc && Math.abs(q.lat - p.lat) < .2) === i)
+    .slice(0, 6);
+  // Photon does not know the Spanish names (Kioto, Pekín, Múnich…): if nothing it found matches what you typed, ask Nominatim too, in Spanish
+  const nv = norm(v), hit = geo.some(g => norm(g.name).includes(nv));
+  if (!hit) {
+    try {
+      const j = await getJ(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=es,en&q=${encodeURIComponent(v)}`);
+      const nom = (Array.isArray(j) ? j : []).map(x => {
+        const a = x.address || {}, cc = (a.country_code || "").toUpperCase();
+        const name = x.name || a.city || a.town || a.village || (x.display_name || "").split(",")[0];
+        const region = a.state || a.region || a.province || a.county || "";
+        return { name, sub:latinSub([region && region !== name ? region : "", country(cc) || a.country || ""].filter(Boolean).join(", "), cc), cc, lat:+x.lat, lon:+x.lon };
+      }).filter(p => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+      geo = [...nom, ...geo.filter(g => !nom.some(n => g.cc === n.cc && Math.abs(g.lat - n.lat) < .2 && Math.abs(g.lon - n.lon) < .2))].slice(0, 8);
+    } catch (e) { if (e && e.name === "AbortError") return; }
+  }
+  done(geo);
 }
 function pickPlace(i) {
   const p = plcHits[i]; if (!p) return;
