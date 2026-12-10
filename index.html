@@ -3527,9 +3527,16 @@ let PLACES = (() => { try { const a = JSON.parse(localStorage.getItem(PLACES_KEY
 /* old or unofficial country codes some map services still return (FX "Metropolitan France", UK…) */
 const CC_FIX = { FX:"FR", UK:"GB", EL:"GR", YU:"RS", TP:"TL", ZR:"CD" };
 const fixCC = c => { c = String(c || "").toUpperCase(); return CC_FIX[c] || c; };
-setTimeout(() => { let ch = false; for (const p of PLACES) { const c = fixCC(p.cc); if (c !== (p.cc || "")) { p.cc = c; ch = true; } } if (ch) { savePlaces(); render(); } }, 0);   // places saved before the fix
+setTimeout(() => { let ch = false; for (const p of PLACES) { const c = fixCC(p.cc); if (c !== (p.cc || "")) { p.cc = c; ch = true; } const sb = latinSub(p.sub, p.cc); if (sb !== (p.sub || "")) { p.sub = sb; ch = true; } } if (ch) { savePlaces(); render(); } }, 0);   // places saved before the fix
+/* country (and the rest of the subtitle) always in Western script: drop pieces written in other scripts (日本, 〒600-8411 京都府…) and put the country's Spanish name at the end */
+const NON_LATIN = /[^\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}]/u;
+function latinSub(sub, cc) {
+  sub = String(sub || "").trim(); if (!NON_LATIN.test(sub)) return sub;
+  const cn = country(fixCC(cc)), keep = sub.split(/\s*[,、，;；]\s*/).filter(x => x && !NON_LATIN.test(x) && !/^[\d\s〒-]+$/.test(x) && x !== cn);
+  return [...keep, cn].filter(Boolean).join(", ");
+}
 function cleanPlace(p) {
-  return { id:p.id || ("p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)), name:String(p.name || "").trim().slice(0, 80), sub:String(p.sub || "").trim().slice(0, 120),
+  return { id:p.id || ("p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)), name:String(p.name || "").trim().slice(0, 80), sub:latinSub(p.sub, p.cc).slice(0, 120),
     cc:/^[A-Z]{2}$/.test(fixCC(p.cc)) ? fixCC(p.cc) : "", lat:+(+p.lat).toFixed(5), lon:+(+p.lon).toFixed(5),
     date:/^\d{4}(-\d{2}(-\d{2})?)?$/.test(p.date || "") ? p.date : "", notes:String(p.notes || "").slice(0, 2000), src:p.src === "vuelo" ? "vuelo" : "", added:p.added || Date.now() };
 }
@@ -4518,7 +4525,7 @@ async function geoSearch(v) {
       const p = f.properties || {}, c = (f.geometry || {}).coordinates || [], cc = (p.countrycode || "").toUpperCase();
       const region = p.state || p.county || "";
       const kind = p.osm_key === "place" ? (PLACE_RANK[p.osm_value] ?? 5) : 5;
-      return { name:p.name || "", sub:[region && region !== p.name ? region : "", country(cc) || p.country || ""].filter(Boolean).join(", "), cc, lat:+c[1], lon:+c[0], kind };
+      return { name:p.name || "", sub:latinSub([region && region !== p.name ? region : "", country(cc) || p.country || ""].filter(Boolean).join(", "), cc), cc, lat:+c[1], lon:+c[0], kind };
     }).filter(p => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon))
       .sort((a, b) => a.kind - b.kind)                                   // towns and villages before streets or shops with the same name
       .filter((p, i, a) => a.findIndex(q => norm(q.name) === norm(p.name) && q.cc === p.cc && Math.abs(q.lat - p.lat) < .2) === i)
@@ -4533,7 +4540,7 @@ async function geoSearch(v) {
       const a = x.address || {}, cc = (a.country_code || "").toUpperCase();
       const name = x.name || a.city || a.town || a.village || (x.display_name || "").split(",")[0];
       const region = a.state || a.region || a.province || a.county || "";
-      return { name, sub:[region && region !== name ? region : "", country(cc) || a.country || ""].filter(Boolean).join(", "), cc, lat:+x.lat, lon:+x.lon };
+      return { name, sub:latinSub([region && region !== name ? region : "", country(cc) || a.country || ""].filter(Boolean).join(", "), cc), cc, lat:+x.lat, lon:+x.lon };
     }).filter(p => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lon)));
   } catch {}
 }
@@ -4620,12 +4627,12 @@ async function photonFind(q, signal) {
   const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1`, { signal }); if (!r.ok) return null;
   const f = ((await r.json()).features || [])[0]; if (!f) return null;
   const p = f.properties || {}, c = f.geometry.coordinates, cc = (p.countrycode || "").toUpperCase();
-  return { lat:+c[1], lon:+c[0], cc, sub:[p.state || p.county || "", country(cc) || p.country || ""].filter(Boolean).join(", ") };
+  return { lat:+c[1], lon:+c[0], cc, sub:latinSub([p.state || p.county || "", country(cc) || p.country || ""].filter(Boolean).join(", "), cc) };
 }
 async function photonReverse(lat, lon, signal) {
   const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}&limit=1`, { signal }); if (!r.ok) return null;
   const p = (((await r.json()).features || [])[0] || {}).properties || {}, cc = (p.countrycode || "").toUpperCase();
-  return { cc, place:p.city || p.town || p.village || p.district || p.name || "", sub:[p.state || p.county || "", country(cc) || p.country || ""].filter(Boolean).join(", ") };
+  return { cc, place:p.city || p.town || p.village || p.district || p.name || "", sub:latinSub([p.state || p.county || "", country(cc) || p.country || ""].filter(Boolean).join(", "), cc) };
 }
 function openGmImport(items, fname) {
   gmCtl?.abort(); const my = gmCtl = new AbortController();
@@ -4640,7 +4647,7 @@ function openGmImport(items, fname) {
     const el = $("#gm-list"); if (!el) return;
     $("#gm-stat").textContent = todo ? `Ubicando lugares… faltan ${todo}` : `${ready.length} de ${gmItems.length} ubicados${gmItems.some(x => x.st === "miss") ? " · algunos no se encontraron" : ""}`;
     el.innerHTML = gmItems.map((x, i) => `<label class="gmrow${x.st !== "ok" || x.dup ? " off" : ""}"><input type="checkbox" data-gmi="${i}" ${x.st === "ok" && !x.dup && x.on !== false ? "checked" : ""} ${x.st !== "ok" ? "disabled" : ""}>
-      ${x.cc ? `<span class="fl-ic sm" aria-hidden="true">${flag(x.cc)}</span>` : `<span class="gmdot"></span>`}<span class="gmt"><b>${esc(x.name || "Punto guardado")}</b><small>${x.st === "ok" ? esc(x.dup ? "Ya está en tus lugares" : (x.sub || country(x.cc) || "")) : x.st === "miss" ? "No se encontró" : "Ubicando…"}</small></span></label>`).join("");
+      ${x.cc ? `<span class="fl-ic sm" aria-hidden="true">${flag(x.cc)}</span>` : `<span class="gmdot"></span>`}<span class="gmt"><b>${esc(x.name || "Punto guardado")}</b><small>${x.st === "ok" ? esc(x.dup ? "Ya está en tus lugares" : (latinSub(x.sub, x.cc) || country(x.cc) || "")) : x.st === "miss" ? "No se encontró" : "Ubicando…"}</small></span></label>`).join("");
     const b = $("#gm-save"); if (b) { b.disabled = !sel || !!todo && false; b.textContent = `Agregar ${sel} ${sel === 1 ? "lugar" : "lugares"}`; }
   };
   $("#sheet-root").innerHTML = `<div class="scrim" data-close><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="gm-t">
